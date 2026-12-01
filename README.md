@@ -42,7 +42,7 @@ No secrets. The action handles everything.
 ## How it works
 
 1. Requests a short-lived OIDC token from GitHub Actions (audience = RollHook URL)
-2. Exchanges the OIDC token for a short-lived registry credential via `POST /auth/token`
+2. Exchanges the OIDC token for a short-lived registry credential and a 30-minute deploy token via `POST /auth/token`, and masks both in the run log
 3. Logs in to the built-in RollHook registry (`docker login`)
 4. Builds the Docker image (`docker build`)
 5. Pushes to the registry (`docker push`)
