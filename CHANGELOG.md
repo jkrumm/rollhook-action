@@ -1,3 +1,10 @@
+## [1.10.1](https://github.com/jkrumm/rollhook-action/compare/v1.10.0...v1.10.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **auth:** mask the registry and deploy tokens ([ccbdffa](https://github.com/jkrumm/rollhook-action/commit/ccbdffa55e3c42d66fd4b00a56fad008f21c0a01))
+
 # [1.10.0](https://github.com/jkrumm/rollhook-action/compare/v1.9.0...v1.10.0) (2026-09-26)
 
 
