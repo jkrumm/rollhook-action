@@ -434,8 +434,8 @@ async function run(): Promise<void> {
     return
   }
 
-  // 2. Exchange OIDC token for registry credential + stable API secret.
-  // The secret never expires, so deploy trigger, polling, and log streaming won't 403.
+  // 2. Exchange OIDC token for registry credential + deploy token (field `secret`).
+  // The deploy token covers deploy trigger, polling, and log streaming, and expires after 30 minutes.
   core.info('Authenticating with RollHook...')
   const tokenRes = await fetchWithRetry(
     `${url}/auth/token`,
@@ -452,13 +452,18 @@ async function run(): Promise<void> {
     return
   }
   const authBody = await tokenRes.json() as { token?: string, secret?: string }
+  // Both are live credentials: mask them before anything else can print them.
+  if (authBody.token)
+    core.setSecret(authBody.token)
+  if (authBody.secret)
+    core.setSecret(authBody.secret)
   if (!authBody.token || !authBody.secret) {
     core.setFailed(`POST /auth/token returned incomplete response (missing token or secret)`)
     return
   }
   const { token: registryToken, secret } = authBody
 
-  // All subsequent API calls use the stable secret (not the short-lived OIDC token).
+  // All subsequent API calls use the deploy token (not the OIDC token).
   const headers: Record<string, string> = {
     'Authorization': `Bearer ${secret}`,
     'Content-Type': 'application/json',
@@ -482,7 +487,7 @@ async function run(): Promise<void> {
       return
     }
 
-    // docker push (uses scoped registry token, not the static secret)
+    // docker push (uses the scoped registry token, not the deploy token)
     core.info(`Pushing ${imageTag}...`)
     try {
       await exec.exec('docker', ['login', registryHost, '-u', 'rollhook', '--password-stdin'], {
