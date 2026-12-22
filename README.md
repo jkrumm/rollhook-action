@@ -1,10 +1,8 @@
 # RollHook Deploy Action
 
-Build, push, and deploy in one step using GitHub OIDC — no secrets required.
+Builds your image, pushes it to your [RollHook](https://rollhook.com) server, rolls it out and streams the log into the job. The step fails when the deploy fails.
 
-- **Zero secrets** — uses GitHub Actions OIDC, no `ROLLHOOK_SECRET` in CI
-- **Built-in registry** — push your image directly to RollHook, no GHCR or Docker Hub needed
-- **Live logs** — SSE log stream flows back into CI in real time
+GitHub's own OIDC token signs the job in, so the repository holds no deploy secret. The image goes straight into the Docker of your host; there is no registry in between.
 
 ## Minimal example
 
@@ -41,38 +39,40 @@ No secrets. The action handles everything.
 
 ## How it works
 
-1. Requests a short-lived OIDC token from GitHub Actions (audience = RollHook URL)
-2. Exchanges the OIDC token for a short-lived registry credential and a 30-minute deploy token via `POST /auth/token`, and masks both in the run log
-3. Logs in to the built-in RollHook registry (`docker login`)
-4. Builds the Docker image (`docker build`)
-5. Pushes to the registry (`docker push`)
-6. Triggers the rolling deployment via `POST /deploy`
-7. Streams real-time deploy logs via SSE back to CI and polls until `success` or `failed`
+1. Exchanges the job's OIDC token (audience: your RollHook URL) for a push credential and a 30-minute deploy token, both bound to this repository's service, and masks them in the log.
+2. Builds the image, tags it with the commit SHA and pushes it to RollHook.
+3. Starts the rolling deploy, streams its log and ends with its result.
 
-Authorization happens entirely server-side: RollHook verifies the OIDC token and checks the `rollhook.allowed_repos` / `rollhook.allowed_refs` labels on the running container.
+RollHook decides who may deploy: it checks the token's repository and ref against the labels of the service.
 
-## Server-side: authorize your repo
+## Allow your repository
 
-Add one label to your app's compose service so RollHook knows which repos may deploy it:
+The service needs a healthcheck and one label in its compose file on the server:
 
 ```yaml
 services:
   myapp:
-    image: ${IMAGE_TAG:-rollhook.example.com/myapp:latest}
+    image: rollhook.example.com/myapp:latest # RollHook swaps the tag at each deploy
+    healthcheck:
+      test: [CMD, curl, -f, http://localhost:3000/health]
     labels:
       - rollhook.allowed_repos=myorg/myapp
-      # Optional: restrict to specific refs (default: refs/heads/main, refs/heads/master)
+      # Optional, full refs; default: refs/heads/main,refs/heads/master
       # - rollhook.allowed_refs=refs/heads/main
 ```
+
+The first deploy needs no container started by hand when the file lies in the server's apps directory. All of it: [compose file](https://rollhook.com/docs/compose-file) and [quickstart](https://rollhook.com/docs/quickstart).
 
 ## Inputs
 
 | Input | Required | Default | Description |
 |-|-|-|-|
 | `url` | yes | — | RollHook server base URL |
-| `image_name` | yes | — | Image name (without registry prefix or tag), e.g. `myapp` |
+| `image_name` | yes | — | Image name without host or tag, e.g. `myapp` |
+| `image_tag` | no | — | Full reference of an image built elsewhere, e.g. `ghcr.io/myorg/myapp:9f2c1ab`. Skips build and push. The server pulls it without credentials, so it must be public |
 | `dockerfile` | no | `Dockerfile` | Path to Dockerfile |
 | `context` | no | `.` | Docker build context path |
+| `build_args` | no | — | Multi-line `KEY=VALUE` pairs for `docker build`. They are baked into the image: no secrets |
 | `timeout` | no | `600` | Max seconds to wait for deployment to complete |
 | `cloudflare_purge_hosts` | no | — | Multi-line list of hostnames to purge from the Cloudflare edge cache after a successful deploy |
 | `cloudflare_api_token` | no | — | Cloudflare API token with Zone:Read + Zone:Cache Purge permissions. Required when `cloudflare_purge_hosts` is set |
@@ -115,16 +115,3 @@ services:
 | Rate limited, re-run later | Cloudflare rate-limited the request after 3 attempts with backoff | Re-run the job |
 
 The job summary always includes a Host / Zone / Result table, plus the raw Cloudflare API errors underneath on failure.
-
-## Bootstrapping
-
-The OIDC flow authorizes by checking the running container's labels. The very first deployment has no running container yet, so it must be done manually once:
-
-```bash
-docker login rollhook.example.com -u rollhook --password-stdin <<< "$ROLLHOOK_SECRET"
-docker build -t rollhook.example.com/myapp:initial .
-docker push rollhook.example.com/myapp:initial
-IMAGE_TAG=rollhook.example.com/myapp:initial docker compose up -d
-```
-
-After the first container is running with its labels, all subsequent deploys go through the action with zero secrets.
