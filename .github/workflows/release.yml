@@ -8,6 +8,11 @@ jobs:
   release:
     name: Semantic Release
     runs-on: ubuntu-latest
+    # One release at a time: an older run finishing late would move the major
+    # tag back.
+    concurrency:
+      group: release
+      cancel-in-progress: false
     permissions:
       contents: write
       issues: write
@@ -26,7 +31,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
 
       # setup-node v5+ auto-caches when package.json has a `packageManager`
       # field; it doesn't here, so this explicit cache stays authoritative.
@@ -37,6 +42,13 @@ jobs:
           restore-keys: ${{ runner.os }}-npm-
 
       - run: npm ci
+
+      # Nothing is published untested: CI runs beside this job and gates nothing here.
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
 
       # Rebuild dist before semantic-release so the release commit always
       # contains a dist/index.js that matches the source at that tag.
@@ -55,22 +67,27 @@ jobs:
 
       # Keep the floating major tag (v1, v2, …) pointing at the latest release
       # so users can pin to a major version with uses: jkrumm/rollhook-action@v1.
+      # It follows the repo's highest release tag, not the tag at HEAD, so a
+      # rerun repairs a move that failed. The tag is updated in place: deleting
+      # it first would break every @v1 consumer if the next call failed.
       - name: Update floating major version tag
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git fetch --tags --force
-          # Find the tag pointing at HEAD — only present when semantic-release
-          # just created a new release (chore/ci commits produce no tag).
-          TAG=$(git tag --points-at HEAD | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || echo "")
+          TAG=$(git tag | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
           if [ -z "$TAG" ]; then
-            echo "No new release — skipping floating tag update"
+            echo "No release tag yet — skipping floating tag update"
             exit 0
           fi
-          MAJOR=$(echo "$TAG" | sed 's/\..*//')   # v1.2.3 → v1
-          SHA=$(git rev-parse "$TAG^{}")           # dereference annotated tag to commit sha
+          MAJOR=${TAG%%.*}                 # v1.2.3 → v1
+          SHA=$(git rev-parse "$TAG^{}")   # dereference annotated tag to commit sha
           echo "Updating $MAJOR → $TAG ($SHA)"
-          gh api --method DELETE "/repos/${{ github.repository }}/git/refs/tags/$MAJOR" 2>/dev/null || true
-          gh api --method POST "/repos/${{ github.repository }}/git/refs" \
-            -f "ref=refs/tags/$MAJOR" \
-            -f "sha=$SHA"
+          if gh api --silent "/repos/${{ github.repository }}/git/ref/tags/$MAJOR"; then
+            gh api --method PATCH "/repos/${{ github.repository }}/git/refs/tags/$MAJOR" \
+              -f "sha=$SHA" -F force=true
+          else
+            gh api --method POST "/repos/${{ github.repository }}/git/refs" \
+              -f "ref=refs/tags/$MAJOR" \
+              -f "sha=$SHA"
+          fi

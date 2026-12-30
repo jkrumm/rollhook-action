@@ -48,6 +48,9 @@ are not derivable from the code live here.
   Conventional commits drive the version; it bumps `vX.Y.Z`, rebuilds `dist/`,
   commits the bundle + `CHANGELOG.md` with `[skip ci]`, and moves the floating
   major tag (`v1`) to the new release so consumers can pin `@v1`.
+- The release job typechecks and tests before it publishes. The major tag follows
+  the highest `vX.Y.Z` tag and is updated in place, never deleted, so a rerun
+  repairs a failed move.
 - A merged change is only live for consumers once that release workflow tags it.
   `make deploy` only prints `deployed by CI on push: …` and exits 0.
 
