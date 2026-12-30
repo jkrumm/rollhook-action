@@ -82,6 +82,12 @@ jobs:
           fi
           MAJOR=${TAG%%.*}                 # v1.2.3 → v1
           SHA=$(git rev-parse "$TAG^{}")   # dereference annotated tag to commit sha
+          # Write nothing when it is already there: GITHUB_TOKEN gets a 403 for
+          # a ref to a commit whose workflow files differ from main's.
+          if [ "$(git rev-parse -q --verify "refs/tags/$MAJOR^{}")" = "$SHA" ]; then
+            echo "$MAJOR is already at $TAG ($SHA)"
+            exit 0
+          fi
           echo "Updating $MAJOR → $TAG ($SHA)"
           if gh api --silent "/repos/${{ github.repository }}/git/ref/tags/$MAJOR"; then
             gh api --method PATCH "/repos/${{ github.repository }}/git/refs/tags/$MAJOR" \
