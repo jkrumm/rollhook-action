@@ -3,6 +3,7 @@ import * as core from '@actions/core'
 import * as exec from '@actions/exec'
 import { describeFailureHint, formatCloudflareErrors, parsePurgeHosts, purgeCloudflareCache } from './cloudflare.ts'
 import { readCommit, triggerDeploy } from './commit.ts'
+import { failureMessage, type JobFailure } from './failure.ts'
 
 interface Job {
   id: string
@@ -10,6 +11,8 @@ interface Job {
   status: 'queued' | 'running' | 'success' | 'failed'
   image_tag: string
   error?: string
+  failure?: JobFailure
+  trace_id?: string
   created_at: string
   updated_at: string
 }
@@ -566,7 +569,7 @@ async function run(): Promise<void> {
     }
   }
   else {
-    core.setFailed(job.error ?? 'Deployment failed')
+    core.setFailed(failureMessage(job))
   }
 }
 

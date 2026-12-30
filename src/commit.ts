@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { text } from './text.ts'
 
 /** The `commit` object of POST /deploy. */
 export interface Commit {
@@ -16,10 +17,6 @@ interface PushEvent {
     url?: unknown
     author?: { name?: unknown } | null
   } | null
-}
-
-function text(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined
 }
 
 function firstLine(value: unknown): string | undefined {
