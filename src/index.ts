@@ -3,21 +3,8 @@ import * as core from '@actions/core'
 import * as exec from '@actions/exec'
 import { describeFailureHint, formatCloudflareErrors, parsePurgeHosts, purgeCloudflareCache } from './cloudflare.ts'
 import { readCommit, triggerDeploy } from './commit.ts'
-import { failureMessage, type JobFailure } from './failure.ts'
-
-interface Job {
-  id: string
-  app: string
-  status: 'queued' | 'running' | 'success' | 'failed'
-  image_tag: string
-  error?: string
-  failure?: JobFailure
-  trace_id?: string
-  created_at: string
-  updated_at: string
-}
-
-const TERMINAL_STATES = new Set(['success', 'failed'])
+import { failureMessage } from './failure.ts'
+import { pollUntilDone } from './poll.ts'
 
 function escapeHtml(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
@@ -325,50 +312,50 @@ async function streamLogs(
 }
 
 /**
- * Poll GET /jobs/:id until the job reaches a terminal state or the deadline is exceeded.
- * Logs status transitions so queued/running state is visible in CI.
- * Retries transient HTTP errors (3x, 1 s backoff) to survive brief server restarts
- * (e.g. rollhook itself being rolled out).
+ * Exchange a fresh OIDC token for a registry credential and a deploy token
+ * (field `secret`). They expire 15 and 30 minutes after this call, so it runs
+ * again after a build. Returns null once it has failed the action.
  */
-async function pollUntilDone(
-  baseUrl: string,
-  headers: Record<string, string>,
-  jobId: string,
-  timeoutMs: number,
-): Promise<Job> {
-  const deadline = Date.now() + timeoutMs
-  let lastStatus: string | null = null
-
-  while (true) {
-    let job: Job | undefined
-
-    try {
-      const res = await fetchWithRetry(`${baseUrl}/jobs/${jobId}`, { headers }, 3, 1000)
-      if (!res.ok)
-        throw new Error(`GET /jobs/${jobId} returned ${res.status}`)
-      job = await res.json() as Job
-    }
-    catch (err) {
-      core.warning(`Poll error: ${(err as Error).message}`)
-    }
-
-    if (job) {
-      if (job.status !== lastStatus) {
-        lastStatus = job.status
-        if (job.status === 'queued')
-          core.info('Waiting in queue...')
-        else if (job.status === 'running')
-          core.info('Deployment running...')
-      }
-      if (TERMINAL_STATES.has(job.status))
-        return job
-    }
-
-    if (Date.now() > deadline)
-      throw new Error(`Timed out after ${Math.round(timeoutMs / 1000)}s`)
-
-    await new Promise(resolve => setTimeout(resolve, 3000))
+async function authenticate(url: string, imageName: string): Promise<{ registryToken: string, secret: string } | null> {
+  // The audience is the RollHook server URL so the server can verify it.
+  // Requires `permissions: id-token: write` in the calling workflow.
+  let oidcToken: string
+  try {
+    oidcToken = await core.getIDToken(url)
   }
+  catch (e) {
+    core.setFailed(
+      `Failed to get OIDC token. Ensure your workflow has:\n  permissions:\n    id-token: write\n\nError: ${(e as Error).message}`,
+    )
+    return null
+  }
+
+  core.info('Authenticating with RollHook...')
+  const tokenRes = await fetchWithRetry(
+    `${url}/auth/token`,
+    {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${oidcToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image_name: imageName }),
+    },
+    3,
+    1000,
+  )
+  if (!tokenRes.ok) {
+    await failRequest('POST /auth/token', tokenRes)
+    return null
+  }
+  const authBody = await tokenRes.json() as { token?: string, secret?: string }
+  // Both are live credentials: mask them before anything else can print them.
+  if (authBody.token)
+    core.setSecret(authBody.token)
+  if (authBody.secret)
+    core.setSecret(authBody.secret)
+  if (!authBody.token || !authBody.secret) {
+    core.setFailed(`POST /auth/token returned incomplete response (missing token or secret)`)
+    return null
+  }
+  return { registryToken: authBody.token, secret: authBody.secret }
 }
 
 async function run(): Promise<void> {
@@ -429,55 +416,12 @@ async function run(): Promise<void> {
   const registryHost = url.replace(/^https?:\/\//, '')
   const imageTag = externalImageTag || `${registryHost}/${imageName}:${sha}`
 
-  // 1. Get OIDC token — audience is the RollHook server URL so the server can verify it.
-  // Requires `permissions: id-token: write` in the calling workflow.
-  let oidcToken: string
-  try {
-    oidcToken = await core.getIDToken(url)
-  }
-  catch (e) {
-    core.setFailed(
-      `Failed to get OIDC token. Ensure your workflow has:\n  permissions:\n    id-token: write\n\nError: ${(e as Error).message}`,
-    )
+  // 1. Authenticate before the build, so a refused repository fails in seconds.
+  let credentials = await authenticate(url, imageName)
+  if (!credentials)
     return
-  }
 
-  // 2. Exchange OIDC token for registry credential + deploy token (field `secret`).
-  // The deploy token covers deploy trigger, polling, and log streaming, and expires after 30 minutes.
-  core.info('Authenticating with RollHook...')
-  const tokenRes = await fetchWithRetry(
-    `${url}/auth/token`,
-    {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${oidcToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ image_name: imageName }),
-    },
-    3,
-    1000,
-  )
-  if (!tokenRes.ok) {
-    await failRequest('POST /auth/token', tokenRes)
-    return
-  }
-  const authBody = await tokenRes.json() as { token?: string, secret?: string }
-  // Both are live credentials: mask them before anything else can print them.
-  if (authBody.token)
-    core.setSecret(authBody.token)
-  if (authBody.secret)
-    core.setSecret(authBody.secret)
-  if (!authBody.token || !authBody.secret) {
-    core.setFailed(`POST /auth/token returned incomplete response (missing token or secret)`)
-    return
-  }
-  const { token: registryToken, secret } = authBody
-
-  // All subsequent API calls use the deploy token (not the OIDC token).
-  const headers: Record<string, string> = {
-    'Authorization': `Bearer ${secret}`,
-    'Content-Type': 'application/json',
-  }
-
-  // 3. Build + push to RollHook's built-in registry (skipped when image_tag is provided).
+  // 2. Build + push to RollHook's built-in registry (skipped when image_tag is provided).
   if (!externalImageTag) {
     // docker build
     core.info(`Building ${imageTag}...`)
@@ -495,11 +439,16 @@ async function run(): Promise<void> {
       return
     }
 
+    // A long build outlives the credentials taken before it.
+    credentials = await authenticate(url, imageName)
+    if (!credentials)
+      return
+
     // docker push (uses the scoped registry token, not the deploy token)
     core.info(`Pushing ${imageTag}...`)
     try {
       await exec.exec('docker', ['login', registryHost, '-u', 'rollhook', '--password-stdin'], {
-        input: Buffer.from(registryToken),
+        input: Buffer.from(credentials.registryToken),
       })
       await exec.exec('docker', ['push', imageTag])
     }
@@ -512,7 +461,11 @@ async function run(): Promise<void> {
     core.info(`Using pre-built image: ${imageTag}`)
   }
 
-  // 4. Trigger deploy.
+  // 3. Trigger deploy. All further API calls use the deploy token.
+  const headers: Record<string, string> = {
+    'Authorization': `Bearer ${credentials.secret}`,
+    'Content-Type': 'application/json',
+  }
   core.info(`Triggering deployment: ${imageName} → ${imageTag}`)
   const commit = readCommit()
   const triggerRes = await triggerDeploy({ url, headers, imageTag, commit })
@@ -525,10 +478,10 @@ async function run(): Promise<void> {
   core.info(`Job queued: ${jobId}`)
   core.setOutput('job_id', jobId)
 
-  // 5. Run SSE streaming and status polling concurrently.
+  // 4. Run SSE streaming and status polling concurrently.
   const abortController = new AbortController()
 
-  const pollPromise = pollUntilDone(url, headers, jobId, timeoutMs)
+  const pollPromise = pollUntilDone({ baseUrl: url, headers, jobId, timeoutMs, info: core.info, warning: core.warning })
     .finally(() => abortController.abort())
 
   const [, pollResult] = await Promise.allSettled([
@@ -558,6 +511,7 @@ async function run(): Promise<void> {
         ['Status', '✓ success'],
       ])
       .write()
+      .catch((err: Error) => core.debug(`Could not write job summary: ${err.message}`))
 
     if (cloudflarePurgeHosts.length > 0) {
       const result = await purgeCloudflareCache({ hosts: cloudflarePurgeHosts, token: cloudflareApiToken })
