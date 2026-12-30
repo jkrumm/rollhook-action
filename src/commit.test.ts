@@ -111,7 +111,7 @@ test('a server that answers 422 takes the second try without the commit', async 
 })
 
 test('the deploy is sent once when the server takes it or fails for another reason', async () => {
-  for (const status of [200, 403, 503]) {
+  for (const status of [200, 403, 502]) {
     const { fetchFn, bodies } = fakeServer(status)
     assert.equal((await triggerDeploy({ ...deploy, commit, fetchFn })).status, status)
     assert.equal(bodies.length, 1)

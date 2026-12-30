@@ -18,7 +18,9 @@ function poll(answers: Answer[], timeoutMs = 60_000) {
     info: () => {},
     warning: message => warnings.push(message),
     now: () => clock,
-    sleep: async (ms) => { clock += ms },
+    sleep: async (ms) => { clock += ms
+      return false
+    },
     fetchFn: (async (_input: string | URL | Request, init?: RequestInit) => {
       signals.push(init?.signal)
       const answer = answers[Math.min(calls++, answers.length - 1)]
