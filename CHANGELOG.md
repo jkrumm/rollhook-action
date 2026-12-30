@@ -1,3 +1,10 @@
+## [1.12.1](https://github.com/jkrumm/rollhook-action/compare/v1.12.0...v1.12.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* say what happened to the job when a deploy step fails or is slow ([e3ab7fd](https://github.com/jkrumm/rollhook-action/commit/e3ab7fd8ef9313450c0dfb3d8121f9a3be8c4d8a))
+
 # [1.12.0](https://github.com/jkrumm/rollhook-action/compare/v1.11.0...v1.12.0) (2026-12-30)
 
 
