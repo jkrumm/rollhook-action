@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import type { Clock } from './restart.ts'
+import { whileRestarting } from './restart.ts'
 import { text } from './text.ts'
 
 /** The `commit` object of POST /deploy. */
@@ -77,20 +79,20 @@ export function readCommit(env: NodeJS.ProcessEnv = process.env, cwd = process.c
 }
 
 /**
- * POST /deploy with the commit. A server from before the field answers 422 to
+ * POST /deploy with the commit, again while RollHook restarts. A server from before the field answers 422 to
  * an unknown body field and creates no job, so the deploy is sent once more
  * without it.
  */
-export async function triggerDeploy(params: {
+export async function triggerDeploy(params: Clock & {
   url: string
   headers: Record<string, string>
   imageTag: string
   commit?: Commit
   fetchFn?: typeof fetch
 }): Promise<Response> {
-  const { url, headers, imageTag, commit, fetchFn = fetch } = params
+  const { url, headers, imageTag, commit, fetchFn = fetch, ...clock } = params
   const post = (body: { image_tag: string, commit?: Commit }): Promise<Response> =>
-    fetchFn(`${url}/deploy?async=true`, { method: 'POST', headers, body: JSON.stringify(body) })
+    whileRestarting(() => fetchFn(`${url}/deploy?async=true`, { method: 'POST', headers, body: JSON.stringify(body) }), clock)
 
   const res = await post({ image_tag: imageTag, commit })
   if (res.status !== 422 || !commit)

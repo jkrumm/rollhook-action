@@ -18,6 +18,17 @@ const POLL_INTERVAL_MS = 3000
 const REQUEST_TIMEOUT_MS = 10_000
 const EXPIRED_TOKEN = 'invalid or expired deploy token'
 
+/** Wait for ms, or less when wake resolves first; true then. The timer is cleared so it cannot hold the process open. */
+function sleepUnlessWoken(ms: number, wake?: Promise<void>): Promise<boolean> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms, false)
+    wake?.then(() => {
+      clearTimeout(timer)
+      resolve(true)
+    })
+  })
+}
+
 /**
  * Poll GET /jobs/:id until the job reaches a terminal state.
  *
@@ -34,7 +45,9 @@ export async function pollUntilDone(params: {
   info: (message: string) => void
   warning: (message: string) => void
   fetchFn?: typeof fetch
-  sleep?: (ms: number) => Promise<void>
+  /** Resolves when the job has probably ended: the next poll does not wait for its tick. Counts once. */
+  wake?: Promise<void>
+  sleep?: (ms: number, wake?: Promise<void>) => Promise<boolean>
   now?: () => number
 }): Promise<Job> {
   const {
@@ -45,10 +58,11 @@ export async function pollUntilDone(params: {
     info,
     warning,
     fetchFn = fetch,
-    sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+    sleep = sleepUnlessWoken,
     now = Date.now,
   } = params
   const deadline = now() + timeoutMs
+  let wake = params.wake
   let lastStatus: string | null = null
   let lastError: string | null = null
 
@@ -98,6 +112,7 @@ export async function pollUntilDone(params: {
     if (now() > deadline)
       throw giveUp(`Timed out after ${Math.round(timeoutMs / 1000)}s`)
 
-    await sleep(POLL_INTERVAL_MS)
+    if (await sleep(POLL_INTERVAL_MS, wake))
+      wake = undefined
   }
 }

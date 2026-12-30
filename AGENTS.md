@@ -18,18 +18,23 @@ are not derivable from the code live here.
 - Flow: request an OIDC token → exchange it for a registry credential
   (`POST /auth/token`) → build → a second OIDC token and `POST /auth/token`
   (the registry credential lasts 15 minutes) → `docker login` + push → trigger the rolling
-  deploy (`POST /deploy`, with the commit) → stream SSE logs and poll the job until `success`/`failed` → optional
+  deploy (`POST /deploy`, with the commit) → stream SSE logs until `[DONE]` and poll the job until `success`/`failed` (the status decides, never the stream) → optional
   Cloudflare cache purge.
 
 ## Layout
 
-- `src/index.ts` — entry point: OIDC, docker, log streaming, job summary.
+- `src/index.ts` — entry point: OIDC, docker, job summary.
+- `src/restart.ts` + `src/restart.test.ts` — `POST /auth/token`, and the repeat
+  of it and `POST /deploy` on a 503 or 404 while RollHook restarts.
+- `src/follow.ts` + `src/follow.test.ts` — streams the log beside the poll.
 - `src/poll.ts` + `src/poll.test.ts` — polls the job until it ends; only an
   expired deploy token ends it before the timeout.
 - `src/cloudflare.ts` + `src/cloudflare.test.ts` — the Cloudflare purge module
   and its `node:test` suite.
 - `src/commit.ts` + `src/commit.test.ts` — reads the deployed commit and sends
   `POST /deploy`, again without `commit` on a 422 from an older server.
+- `src/failure.ts` + `src/failure.test.ts` — the message of a failed job (kind,
+  hint, trace).
 - `dist/index.js` — the esbuild bundle GitHub actually executes. It is
   **committed**: a source change is not shippable until `dist/` is rebuilt.
 

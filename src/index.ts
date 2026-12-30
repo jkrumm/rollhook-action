@@ -4,7 +4,8 @@ import * as exec from '@actions/exec'
 import { describeFailureHint, formatCloudflareErrors, parsePurgeHosts, purgeCloudflareCache } from './cloudflare.ts'
 import { readCommit, triggerDeploy } from './commit.ts'
 import { failureMessage } from './failure.ts'
-import { pollUntilDone } from './poll.ts'
+import { followJob } from './follow.ts'
+import { requestToken } from './restart.ts'
 
 function escapeHtml(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
@@ -93,26 +94,6 @@ async function failRequest(label: string, res: Response): Promise<void> {
     .catch((err: Error) => core.debug(`Could not write job summary: ${err.message}`))
 }
 
-async function fetchWithRetry(
-  url: string,
-  options: RequestInit,
-  retries = 3,
-  backoffMs = 1000,
-): Promise<Response> {
-  let lastError: Error | undefined
-  for (let i = 0; i < retries; i++) {
-    try {
-      return await fetch(url, options)
-    }
-    catch (err) {
-      lastError = err as Error
-      if (i < retries - 1)
-        await new Promise(resolve => setTimeout(resolve, backoffMs))
-    }
-  }
-  throw lastError
-}
-
 /**
  * Report the Cloudflare purge outcome: per-host/per-zone log lines, one job
  * summary table (Host | Zone | Result), and — on any failure — the existing
@@ -179,139 +160,6 @@ async function reportCloudflarePurge(params: {
 }
 
 /**
- * Stream logs from a running job to CI output.
- *
- * Phase 1: Connect to SSE endpoint and print log lines as they arrive.
- * The server uses createReadStream which closes at current EOF — not a live tail.
- * So Phase 1 may end naturally while the job is still running.
- *
- * Phase 2 wait: Block until poll signals terminal state (via abort).
- * Required regardless of how Phase 1 ended — the job may still be running
- * when Phase 1's createReadStream reaches current EOF.
- *
- * Phase 2 catchup: Re-fetch the complete log and print any lines missed
- * after Phase 1 closed. Skips lines already shown (by count — log file is
- * append-only so position is a safe dedup key). Aborts after 10 s of no
- * new data (job is done, file drains quickly).
- */
-async function streamLogs(
-  baseUrl: string,
-  headers: Record<string, string>,
-  jobId: string,
-  signal: AbortSignal,
-): Promise<void> {
-  let linesShown = 0
-
-  // Phase 1 — live stream (reads existing log content, closes at current EOF)
-  try {
-    const res = await fetch(`${baseUrl}/jobs/${jobId}/logs`, {
-      headers,
-      signal,
-    })
-
-    if (res.ok && res.body) {
-      const reader = res.body.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ''
-
-      try {
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done)
-            break
-          buffer += decoder.decode(value, { stream: true })
-          const lines = buffer.split('\n')
-          buffer = lines.pop() ?? ''
-          for (const line of lines) {
-            if (line.startsWith('data: ')) {
-              core.info(line.slice(6).replace(/\r$/, ''))
-              linesShown++
-            }
-          }
-        }
-      }
-      finally {
-        reader.cancel().catch(() => {})
-      }
-      // Natural EOF reached — do NOT return here.
-      // createReadStream closes at current file EOF even if the job is still running.
-      // Fall through to Phase 2 wait to pick up any subsequent log lines.
-    }
-    else {
-      // 404 means log file not yet created (job still queued). Phase 2 will catch up.
-      core.debug(`SSE stream returned ${res.status}`)
-    }
-  }
-  catch (err) {
-    // AbortError = poll signalled terminal state; fall through to Phase 2 catchup.
-    // Any other error: warn and fall through — never fail the action on log streaming.
-    if ((err as Error).name !== 'AbortError')
-      core.warning(`SSE stream error: ${(err as Error).message}`)
-  }
-
-  // Phase 2 wait — block until poll signals terminal state via AbortController.
-  // This ensures the log file is fully written before we attempt the catchup fetch.
-  if (!signal.aborted) {
-    await new Promise<void>(resolve => {
-      signal.addEventListener('abort', () => resolve(), { once: true })
-    })
-  }
-
-  // Phase 2 catchup — re-fetch the complete log, skip lines already shown.
-  const catchupController = new AbortController()
-  let noDataTimeout = setTimeout(() => catchupController.abort(), 10_000)
-
-  try {
-    const res = await fetch(`${baseUrl}/jobs/${jobId}/logs`, {
-      headers,
-      signal: catchupController.signal,
-    })
-
-    if (!res.ok || !res.body) {
-      // Job may have failed before the log file was created (e.g. config error on queued job).
-      core.debug(`Catchup fetch returned ${res.status}`)
-      return
-    }
-
-    const reader = res.body.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ''
-    let lineIndex = 0
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done)
-          break
-        // Reset the no-data timeout on each chunk received.
-        clearTimeout(noDataTimeout)
-        noDataTimeout = setTimeout(() => catchupController.abort(), 10_000)
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split('\n')
-        buffer = lines.pop() ?? ''
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            if (lineIndex >= linesShown)
-              core.info(line.slice(6).replace(/\r$/, ''))
-            lineIndex++
-          }
-        }
-      }
-    }
-    finally {
-      reader.cancel().catch(() => {})
-    }
-  }
-  catch (err) {
-    if ((err as Error).name !== 'AbortError')
-      core.warning(`Catchup fetch error: ${(err as Error).message}`)
-  }
-  finally {
-    clearTimeout(noDataTimeout)
-  }
-}
-
-/**
  * Exchange a fresh OIDC token for a registry credential and a deploy token
  * (field `secret`). They expire 15 and 30 minutes after this call, so it runs
  * again after a build. Returns null once it has failed the action.
@@ -331,16 +179,7 @@ async function authenticate(url: string, imageName: string): Promise<{ registryT
   }
 
   core.info('Authenticating with RollHook...')
-  const tokenRes = await fetchWithRetry(
-    `${url}/auth/token`,
-    {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${oidcToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ image_name: imageName }),
-    },
-    3,
-    1000,
-  )
+  const tokenRes = await requestToken({ url, oidcToken, imageName, info: core.info })
   if (!tokenRes.ok) {
     await failRequest('POST /auth/token', tokenRes)
     return null
@@ -468,7 +307,7 @@ async function run(): Promise<void> {
   }
   core.info(`Triggering deployment: ${imageName} → ${imageTag}`)
   const commit = readCommit()
-  const triggerRes = await triggerDeploy({ url, headers, imageTag, commit })
+  const triggerRes = await triggerDeploy({ url, headers, imageTag, commit, info: core.info })
   if (!triggerRes.ok) {
     await failRequest('Deploy trigger', triggerRes)
     return
@@ -478,23 +317,17 @@ async function run(): Promise<void> {
   core.info(`Job queued: ${jobId}`)
   core.setOutput('job_id', jobId)
 
-  // 4. Run SSE streaming and status polling concurrently.
-  const abortController = new AbortController()
+  // 4. Stream the log and poll the status until the job ends.
+  const job = await followJob({
+    baseUrl: url,
+    headers,
+    jobId,
+    timeoutMs,
+    info: core.info,
+    warning: core.warning,
+    debug: core.debug,
+  })
 
-  const pollPromise = pollUntilDone({ baseUrl: url, headers, jobId, timeoutMs, info: core.info, warning: core.warning })
-    .finally(() => abortController.abort())
-
-  const [, pollResult] = await Promise.allSettled([
-    streamLogs(url, headers, jobId, abortController.signal),
-    pollPromise,
-  ])
-
-  if (pollResult.status === 'rejected') {
-    core.setFailed((pollResult.reason as Error).message)
-    return
-  }
-
-  const job = pollResult.value
   core.setOutput('status', job.status)
 
   if (job.status === 'success') {
