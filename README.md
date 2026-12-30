@@ -43,6 +43,8 @@ No secrets. The action handles everything.
 2. Builds the image, tags it with the commit SHA and pushes it to RollHook.
 3. Starts the rolling deploy, streams its log and ends with its result.
 
+The deploy carries its commit (hash, first line of the message, author name and link), so RollHook and the job summary can name what was deployed. A push takes it from the event, any other trigger from the checkout; without a checkout only hash and link are sent. A RollHook server too old for the commit gets the deploy without it.
+
 RollHook decides who may deploy: it checks the token's repository and ref against the labels of the service.
 
 ## Allow your repository

@@ -17,7 +17,7 @@ are not derivable from the code live here.
   sync with it.
 - Flow: request an OIDC token → exchange it for a registry credential
   (`POST /auth/token`) → `docker login` → build + push → trigger the rolling
-  deploy (`POST /deploy`) → stream SSE logs until `success`/`failed` → optional
+  deploy (`POST /deploy`, with the commit) → stream SSE logs until `success`/`failed` → optional
   Cloudflare cache purge.
 
 ## Layout
@@ -25,6 +25,8 @@ are not derivable from the code live here.
 - `src/index.ts` — entry point: OIDC, docker, deploy polling, job summary.
 - `src/cloudflare.ts` + `src/cloudflare.test.ts` — the Cloudflare purge module
   and its `node:test` suite.
+- `src/commit.ts` + `src/commit.test.ts` — reads the deployed commit and sends
+  `POST /deploy`, again without `commit` on a 422 from an older server.
 - `dist/index.js` — the esbuild bundle GitHub actually executes. It is
   **committed**: a source change is not shippable until `dist/` is rebuilt.
 
