@@ -1,6 +1,6 @@
 # rollhook-action — project instructions
 
-A composite GitHub Action that builds, pushes and deploys a Docker image to a
+A JavaScript GitHub Action that builds, pushes and deploys a Docker image to a
 RollHook server using GitHub OIDC — the consuming workflow needs no secret.
 Loads on top of the global `~/.claude/CLAUDE.md`; only repo-specific facts that
 are not derivable from the code live here.
@@ -16,13 +16,16 @@ are not derivable from the code live here.
   `status`, `purged_hosts`). `action.yml` is authoritative; keep `README.md` in
   sync with it.
 - Flow: request an OIDC token → exchange it for a registry credential
-  (`POST /auth/token`) → `docker login` → build + push → trigger the rolling
-  deploy (`POST /deploy`, with the commit) → stream SSE logs until `success`/`failed` → optional
+  (`POST /auth/token`) → build → a second OIDC token and `POST /auth/token`
+  (the registry credential lasts 15 minutes) → `docker login` + push → trigger the rolling
+  deploy (`POST /deploy`, with the commit) → stream SSE logs and poll the job until `success`/`failed` → optional
   Cloudflare cache purge.
 
 ## Layout
 
-- `src/index.ts` — entry point: OIDC, docker, deploy polling, job summary.
+- `src/index.ts` — entry point: OIDC, docker, log streaming, job summary.
+- `src/poll.ts` + `src/poll.test.ts` — polls the job until it ends; only an
+  expired deploy token ends it before the timeout.
 - `src/cloudflare.ts` + `src/cloudflare.test.ts` — the Cloudflare purge module
   and its `node:test` suite.
 - `src/commit.ts` + `src/commit.test.ts` — reads the deployed commit and sends
@@ -66,9 +69,8 @@ are not derivable from the code live here.
 
 - **`dist/` is committed and gating.** Never edit `src/` without running
   `npm run build` and committing the bundle; CI fails on any drift.
-- **`action.yml` and `README.md` drift.** The README input table currently omits
-  `image_tag` and `build_args`; treat `action.yml` as the source of truth and fix
-  the README when the interface changes.
+- **`action.yml` and `README.md` drift.** `action.yml` is the source of truth;
+  fix the README when the interface changes.
 - **The release needs a PAT secret.** `release.yml` checks out with a
   repository PAT (not `GITHUB_TOKEN`) so semantic-release can push past the
   branch-protection ruleset — don't "simplify" it back to the default token.

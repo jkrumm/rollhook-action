@@ -221,3 +221,26 @@ test('returns the typed success shape for a single resolved host', async () => {
     failures: [],
   })
 })
+
+for (const [step, failingPath] of [['zone lookup', '/zones?name=a.one.com'], ['purge', '/zones/zone1/purge_cache']]) {
+  test(`a throwing fetch at the ${step} fails that host and still purges the second`, async () => {
+    const { fetchFn } = createFakeFetch({
+      zones: name => name === 'one.com' ? zoneOk('zone1', 'one.com') : name === 'two.com' ? zoneOk('zone2', 'two.com') : zoneEmpty,
+    })
+
+    const result = await purgeCloudflareCache({
+      hosts: ['a.one.com', 'two.com'],
+      token: 'tok',
+      fetch: async (input, init) => {
+        if (input.toString().endsWith(failingPath))
+          throw new Error('fetch failed')
+        return fetchFn(input, init)
+      },
+      sleep: noopSleep,
+    })
+
+    assert.deepEqual(result.succeeded.flatMap(group => group.hosts), ['two.com'])
+    assert.deepEqual(result.failures.map(failure => failure.hosts), [['a.one.com']])
+    assert.match(result.failures[0].errors[0].message, /fetch failed/)
+  })
+}

@@ -322,6 +322,7 @@ export async function purgeCloudflareCache(params: {
 
   for (const host of params.hosts) {
     const lookup = await resolveZoneForHost({ host, token: params.token, cache: zoneCache, fetch: doFetch, sleep: doSleep })
+      .catch(networkFailure)
 
     if (!lookup.ok) {
       resolutions.push({ host, zone: null })
@@ -354,6 +355,7 @@ export async function purgeCloudflareCache(params: {
   const succeeded: PurgeZoneGroup[] = []
   for (const group of hostsByZone.values()) {
     const result = await purgeZoneForHosts({ zone: group.zone, hosts: group.hosts, token: params.token, fetch: doFetch, sleep: doSleep })
+      .catch(networkFailure)
     if (result.ok) {
       succeeded.push(group)
       continue
@@ -368,6 +370,11 @@ export async function purgeCloudflareCache(params: {
   }
 
   return { resolutions, succeeded, failures }
+}
+
+/** A request that never got an answer, in the shape of Cloudflare's own errors. */
+function networkFailure(err: unknown): { ok: false, kind: PurgeFailureKind, errors: CloudflareErrorEntry[] } {
+  return { ok: false, kind: 'unknown', errors: [{ code: 0, message: `Network error: ${(err as Error).message}` }] }
 }
 
 export function formatCloudflareErrors(errors: CloudflareErrorEntry[]): string {

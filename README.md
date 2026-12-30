@@ -39,7 +39,7 @@ No secrets. The action handles everything.
 
 ## How it works
 
-1. Exchanges the job's OIDC token (audience: your RollHook URL) for a push credential and a 30-minute deploy token, both bound to this repository's service, and masks them in the log.
+1. Exchanges the job's OIDC token (audience: your RollHook URL) for a push credential and a 30-minute deploy token, both bound to this repository's service, and masks them in the log. After a build it asks again, so a long build does not outlive them.
 2. Builds the image, tags it with the commit SHA and pushes it to RollHook.
 3. Starts the rolling deploy, streams its log and ends with its result.
 
