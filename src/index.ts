@@ -2,6 +2,7 @@ import type { PurgeFailure } from './cloudflare.ts'
 import * as core from '@actions/core'
 import * as exec from '@actions/exec'
 import { describeFailureHint, formatCloudflareErrors, parsePurgeHosts, purgeCloudflareCache } from './cloudflare.ts'
+import { readCommit, triggerDeploy } from './commit.ts'
 
 interface Job {
   id: string
@@ -14,6 +15,10 @@ interface Job {
 }
 
 const TERMINAL_STATES = new Set(['success', 'failed'])
+
+function escapeHtml(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+}
 
 /**
  * Pull the human-readable message out of a RollHook error response.
@@ -506,11 +511,8 @@ async function run(): Promise<void> {
 
   // 4. Trigger deploy.
   core.info(`Triggering deployment: ${imageName} → ${imageTag}`)
-  const triggerRes = await fetch(`${url}/deploy?async=true`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ image_tag: imageTag }),
-  })
+  const commit = readCommit()
+  const triggerRes = await triggerDeploy({ url, headers, imageTag, commit })
   if (!triggerRes.ok) {
     await failRequest('Deploy trigger', triggerRes)
     return
@@ -547,6 +549,8 @@ async function run(): Promise<void> {
         [{ data: 'Field', header: true }, { data: 'Value', header: true }],
         ['App', job.app],
         ['Image', job.image_tag],
+        // Table cells are HTML, and a commit message is free text.
+        ...(commit?.message ? [['Commit', escapeHtml(commit.message)]] : []),
         ['Job ID', job.id],
         ['Status', '✓ success'],
       ])
