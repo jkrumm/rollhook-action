@@ -1,3 +1,10 @@
+# [1.11.0](https://github.com/jkrumm/rollhook-action/compare/v1.10.1...v1.11.0) (2026-12-30)
+
+
+### Features
+
+* **deploy:** send the deployed commit with the deploy ([b7807c4](https://github.com/jkrumm/rollhook-action/commit/b7807c40db28a3fc9b9edd99be7193a38eef9482))
+
 ## [1.10.1](https://github.com/jkrumm/rollhook-action/compare/v1.10.0...v1.10.1) (2026-12-01)
 
 
