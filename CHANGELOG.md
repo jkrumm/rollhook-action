@@ -1,3 +1,10 @@
+## [1.12.2](https://github.com/jkrumm/rollhook-action/compare/v1.12.1...v1.12.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* send a deploy again when it meets a RollHook restart ([2dae593](https://github.com/jkrumm/rollhook-action/commit/2dae59348cca9aa44df202de6965792355d5b7a9))
+
 ## [1.12.1](https://github.com/jkrumm/rollhook-action/compare/v1.12.0...v1.12.1) (2026-12-30)
 
 
