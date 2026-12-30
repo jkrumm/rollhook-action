@@ -69,5 +69,11 @@ are not derivable from the code live here.
 - **The release needs a PAT secret.** `release.yml` checks out with a
   repository PAT (not `GITHUB_TOKEN`) so semantic-release can push past the
   branch-protection ruleset — don't "simplify" it back to the default token.
+  The checkout sets `persist-credentials: false`, so only steps that are handed
+  the token in their environment can push.
+- **The release tools and actions are pinned.** semantic-release and its plugins
+  are exact devDependencies run from `node_modules/.bin`, and both workflows pin
+  actions to a commit (tag in the comment). Upgrade them on purpose, not by `npx`
+  or a floating tag.
 - **No local end-to-end run.** The action needs Docker, a live RollHook server
   and GitHub OIDC, so it can only be exercised from a consuming workflow.
