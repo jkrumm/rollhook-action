@@ -1,0 +1,13 @@
+# How the factory ships this project (software-factory docs/project.md).
+apiVersion: factory/v2
+name: rollhook-action
+deploy:
+  # A merge deploys nothing the factory can verify: release.yml cuts a release with semantic-release when a commit is a
+  # feat or a fix, and moves the tag v1 that every user's workflow follows.
+  mode: none
+ship:
+  - { via: pr } # PR-required (dotfiles config/pr-required-repos.json)
+# The pull request's run (.github/workflows/ci.yml) runs the same steps as `make check`, the fresh dist/ included.
+checks: { fast: make check, full: make check, ci: true }
+signals:
+  github: { author: jkrumm, since: 2026-12-30T00:00:00Z }
