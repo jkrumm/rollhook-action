@@ -1,3 +1,10 @@
+# [1.12.0](https://github.com/jkrumm/rollhook-action/compare/v1.11.0...v1.12.0) (2026-12-30)
+
+
+### Features
+
+* **deploy:** name the failure kind, hint and trace of a red deploy ([c6ba471](https://github.com/jkrumm/rollhook-action/commit/c6ba4710e567d09cd36cf6dd68278780b2200930))
+
 # [1.11.0](https://github.com/jkrumm/rollhook-action/compare/v1.10.1...v1.11.0) (2026-12-30)
 
 
