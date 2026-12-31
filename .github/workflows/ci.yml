@@ -24,20 +24,7 @@ jobs:
           key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json') }}
           restore-keys: ${{ runner.os }}-npm-
 
-      - run: npm ci
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Test
-        run: npm test
-
-      - name: Build
-        run: npm run build
-
-      - name: Verify dist/ is up to date
-        run: |
-          if ! git diff --exit-code -- dist/; then
-            echo "::error::dist/ is stale — run 'npm run build' and commit the result."
-            exit 1
-          fi
+      # The same gate as `make check` (project.yaml checks.ci): install, typecheck,
+      # test, build, and fail when the committed dist/ is stale.
+      - name: Check
+        run: make check
