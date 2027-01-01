@@ -1,3 +1,10 @@
+## [1.12.3](https://github.com/jkrumm/rollhook-action/compare/v1.12.2...v1.12.3) (2027-01-01)
+
+
+### Bug Fixes
+
+* bump bundled undici to 6.29.2 ([d3b8e90](https://github.com/jkrumm/rollhook-action/commit/d3b8e90c36675530ae90da01756353cec2de6c4f))
+
 ## [1.12.2](https://github.com/jkrumm/rollhook-action/compare/v1.12.1...v1.12.2) (2026-12-30)
 
 
