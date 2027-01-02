@@ -1,3 +1,10 @@
+## [1.12.4](https://github.com/jkrumm/rollhook-action/compare/v1.12.3...v1.12.4) (2027-01-02)
+
+
+### Bug Fixes
+
+* state the MIT licence and correct the action's texts ([28502b5](https://github.com/jkrumm/rollhook-action/commit/28502b525ca90d00d62c9a317180fb2442f01a34))
+
 ## [1.12.3](https://github.com/jkrumm/rollhook-action/compare/v1.12.2...v1.12.3) (2027-01-01)
 
 
