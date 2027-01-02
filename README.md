@@ -1,5 +1,7 @@
 # RollHook Deploy Action
 
+Deploy a Docker Compose service to your own server from GitHub Actions, no SSH key and no registry. Uses RollHook.
+
 Builds your image, pushes it to your [RollHook](https://rollhook.com) server, rolls it out and streams the log into the job. The step fails when the deploy fails.
 
 GitHub's own OIDC token signs the job in, so the repository holds no deploy secret. The image goes straight into the Docker of your host; there is no registry in between.
@@ -35,7 +37,7 @@ jobs:
 |-|-|
 | Settings → Variables | `ROLLHOOK_URL` = `https://rollhook.example.com` |
 
-No secrets. The action handles everything.
+No deploy secret and no SSH key. The Cloudflare purge, if you use it, needs its token.
 
 ## How it works
 
@@ -46,6 +48,8 @@ No secrets. The action handles everything.
 The deploy carries its commit (hash, first line of the message, author name and link), so RollHook and the job summary can name what was deployed. A push takes it from the event, any other trigger from the checkout; without a checkout only hash and link are sent. A RollHook server too old for the commit gets the deploy without it.
 
 RollHook decides who may deploy: it checks the token's repository and ref against the labels of the service.
+
+To lose no request in a deploy, your app must handle SIGTERM when RollHook removes the old container ([how to shut down gracefully](https://rollhook.com/docs/graceful-shutdown)). The RollHook server holds the Docker socket.
 
 ## Allow your repository
 
@@ -117,3 +121,7 @@ The first deploy needs no container started by hand when the file lies in the se
 | Rate limited, re-run later | Cloudflare rate-limited the request after 3 attempts with backoff | Re-run the job |
 
 The job summary always includes a Host / Zone / Result table, plus the raw Cloudflare API errors underneath on failure.
+
+## Licence
+
+[MIT](LICENSE)

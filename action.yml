@@ -1,5 +1,5 @@
 name: 'RollHook Deploy'
-description: 'Zero-secret zero-downtime deployment via RollHook — build, push, and deploy in one step using GitHub OIDC'
+description: 'Deploy a Docker Compose service to your own server from GitHub Actions, no SSH key and no registry. Uses RollHook.'
 branding:
   icon: 'upload-cloud'
   color: 'blue'
