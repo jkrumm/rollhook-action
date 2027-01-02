@@ -7,6 +7,7 @@ on:
 jobs:
   release:
     name: Semantic Release
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     # One release at a time: an older run finishing late would move the major
     # tag back.
